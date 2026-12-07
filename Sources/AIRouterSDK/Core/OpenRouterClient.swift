@@ -36,4 +36,47 @@ public struct OpenRouterClient: Sendable {
         let urlRequest = try requestBuilder.makeURLRequest(request)
         return try await transport.data(for: urlRequest)
     }
+
+    /// Sends a request, validates the response and decodes its JSON body.
+    ///
+    /// Every failure is thrown as an ``OpenRouterError``.
+    func send<Response: Decodable & Sendable>(
+        _ request: APIRequest,
+        as type: Response.Type = Response.self
+    ) async throws -> Response {
+        let result: (Data, HTTPURLResponse)
+        do {
+            result = try await perform(request)
+        } catch {
+            throw ResponseValidator.map(error)
+        }
+        let (data, response) = result
+
+        try ResponseValidator.validate(data: data, response: response)
+
+        do {
+            return try JSONCoding.makeDecoder().decode(Response.self, from: data)
+        } catch {
+            throw OpenRouterError(
+                category: .decoding,
+                message: "The response from OpenRouter could not be decoded.",
+                httpStatus: response.statusCode,
+                generationID: response.value(forHTTPHeaderField: "X-Generation-Id"),
+                underlying: error
+            )
+        }
+    }
+
+    /// Encodes a request body with the shared encoder.
+    func encodeBody<Body: Encodable>(_ body: Body) throws -> Data {
+        do {
+            return try JSONCoding.makeEncoder().encode(body)
+        } catch {
+            throw OpenRouterError(
+                category: .invalidRequest,
+                message: "The request could not be encoded as JSON.",
+                underlying: error
+            )
+        }
+    }
 }
