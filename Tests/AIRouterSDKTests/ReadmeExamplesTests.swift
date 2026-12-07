@@ -170,20 +170,59 @@ final class ReadmeExamplesTests: XCTestCase {
             strict: true
         )
         request.models = ["anthropic/claude-sonnet-4", "google/gemini-2.5-flash"]
-        request.extraBody = [
-            "provider": [
-                "order": ["openai", "azure"],
-                "allow_fallbacks": false,
-                "data_collection": "deny",
-                "sort": "price"
-            ]
-        ]
+        request.provider = ProviderPreferences(
+            order: ["openai", "azure"],
+            allowFallbacks: false,
+            requireParameters: true,
+            dataCollection: .deny
+        )
+        request.provider = ProviderPreferences(
+            ignore: ["some-provider"],
+            sort: .throughput,
+            maxPrice: .init(prompt: 1, completion: 2),
+            preferredMaxLatency: .value(3)
+        )
+        request.provider = ProviderPreferences(requireParameters: true)
         request.sessionID = "conversation-42"
+        request.extraBody = ["reasoning": ["effort": "high"]]
 
         let response = try await client.chat.completions.create(request)
         let json = response.firstContent ?? "{}"
 
         XCTAssertEqual(json, "{}")
+    }
+
+    func testModelDiscovery() async throws {
+        let body = Data(#"{"data":[{"id":"openai/gpt-4o","context_length":128000,"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"pricing":{"prompt":"0.0000025","completion":"0.00001"},"supported_parameters":["tools","response_format"]}]}"#.utf8)
+        let client = makeClient(body)
+
+        let catalogue = try await client.models.list()
+        var printed: [String] = []
+        for model in catalogue.data {
+            printed.append("\(model.id) \(model.contextLength ?? 0)")
+        }
+        let model = catalogue.data.first { $0.id == "openai/gpt-4o" }
+
+        let toolModels = try await client.models.list(
+            ModelListQuery(supportedParameters: ["tools"], sort: "newest")
+        )
+        let visionModels = toolModels.data.filter { $0.accepts(input: "image") }
+        let freeModels = toolModels.data.filter { $0.pricing?.isFree == true }
+
+        XCTAssertEqual(printed, ["openai/gpt-4o 128000"])
+        XCTAssertEqual(model?.supports(parameter: "response_format"), true)
+        XCTAssertEqual(model?.pricing?.promptPrice ?? 0, Decimal(string: "0.0000025"))
+        XCTAssertEqual(visionModels.count, 1)
+        XCTAssertTrue(freeModels.isEmpty)
+    }
+
+    func testModelLookup() async throws {
+        let client = makeClient(Data(#"{"data":{"id":"openai/gpt-4o","supported_parameters":["response_format"]}}"#.utf8))
+
+        let gpt4o = try await client.models.get("openai/gpt-4o")
+
+        XCTAssertTrue(gpt4o.supports(parameter: "response_format"))
+        XCTAssertNil(gpt4o.pricing?.promptPrice)
     }
 
     func testStreaming() async throws {

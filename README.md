@@ -20,10 +20,10 @@ The SDK is being rebuilt and is not yet tagged. This table lists what you can re
 | Sampling parameters, token limits, stop sequences, seed | Available |
 | Tool calling and structured outputs | Available |
 | Image input (URL or base64) | Available; model dependent |
-| Model fallbacks (`models`) and sticky routing (`sessionID`) | Available |
-| Provider routing, reasoning, plugins | Through `extraBody` |
+| Model discovery (`GET /models`) | Available |
+| Provider routing, model fallbacks (`models`), sticky routing (`sessionID`) | Available |
+| Reasoning, plugins and other newer parameters | Through `extraBody` |
 | Typed errors, including errors returned inside HTTP 200 | Available |
-| Model discovery (`GET /models`) | Planned |
 | Responses API, embeddings, account endpoints | Planned |
 | Image generation, audio, video | Planned |
 
@@ -84,7 +84,7 @@ let response = try await client.chat.completions.create(
 print(response.firstContent ?? "")
 ```
 
-Model names are plain strings in `author/model` form. Browse them at [openrouter.ai/models](https://openrouter.ai/models). The SDK does not ship a model list, because the catalogue changes constantly.
+Model names are plain strings in `author/model` form. Browse them at [openrouter.ai/models](https://openrouter.ai/models) or fetch them with [`client.models.list()`](#model-discovery). The SDK does not ship a model list, because the catalogue changes constantly.
 
 ## Configuration
 
@@ -243,6 +243,35 @@ task.cancel()
 
 Cancelling closes the connection. Some providers stop generating and billing at that point and some carry on; OpenRouter's [streaming docs](https://openrouter.ai/docs/api/reference/streaming) list which.
 
+## Model discovery
+
+```swift
+let catalogue = try await client.models.list()
+
+for model in catalogue.data {
+    print(model.id, model.contextLength ?? 0)
+}
+
+let model = catalogue.data.first { $0.id == "openai/gpt-4o" }
+```
+
+Filter on the server, or inspect what each model can do:
+
+```swift
+let toolModels = try await client.models.list(
+    ModelListQuery(supportedParameters: ["tools"], sort: "newest")
+)
+
+let visionModels = toolModels.data.filter { $0.accepts(input: "image") }
+let freeModels = toolModels.data.filter { $0.pricing?.isFree == true }
+
+let gpt4o = try await client.models.get("openai/gpt-4o")
+print(gpt4o.supports(parameter: "response_format"))
+print(gpt4o.pricing?.promptPrice ?? 0)               // US dollars per prompt token
+```
+
+With no filter the API returns text-output models. Pass `outputModalities: ["image"]`, or `["all"]`, for others. Pagination is opt-in through `limit` and `offset`. A model with a non-nil `expirationDate` is scheduled for removal.
+
 ## Tool calling
 
 The SDK reports the tool calls a model asks for. It never runs them; your code decides what to execute.
@@ -305,7 +334,7 @@ let response = try await client.chat.completions.create(request)
 let json = response.firstContent ?? "{}"
 ```
 
-Use `.jsonObject` for any valid JSON without a schema. Support for structured outputs is decided per provider, so the same model can behave differently depending on who serves it. To route only to providers that honour the format, add `request.extraBody = ["provider": ["require_parameters": true]]`.
+Use `.jsonObject` for any valid JSON without a schema. Support for structured outputs is decided per provider, so the same model can behave differently depending on who serves it. To route only to providers that honour the format, set `request.provider = ProviderPreferences(requireParameters: true)`.
 
 ## Routing
 
@@ -317,18 +346,42 @@ OpenRouter has two separate fallback layers, and the SDK keeps them separate.
 request.models = ["anthropic/claude-sonnet-4", "google/gemini-2.5-flash"]
 ```
 
-**Provider routing** chooses which provider serves a given model. It is not typed yet; pass it through `extraBody` using the keys from the [provider selection docs](https://openrouter.ai/docs/guides/routing/provider-selection):
+**Provider routing** chooses which provider serves a given model:
 
 ```swift
-request.extraBody = [
-    "provider": [
-        "order": ["openai", "azure"],
-        "allow_fallbacks": false,
-        "data_collection": "deny",
-        "sort": "price"
-    ]
-]
+request.provider = ProviderPreferences(
+    order: ["openai", "azure"],
+    allowFallbacks: false,
+    requireParameters: true,
+    dataCollection: .deny
+)
 ```
+
+Or let OpenRouter pick by price, speed or latency, within limits you set:
+
+```swift
+request.provider = ProviderPreferences(
+    ignore: ["some-provider"],
+    sort: .throughput,
+    maxPrice: .init(prompt: 1, completion: 2),          // US dollars per million tokens
+    preferredMaxLatency: .value(3)                      // seconds
+)
+```
+
+| Option | Effect |
+| --- | --- |
+| `order` | Providers to try, in order |
+| `allowFallbacks` | `false` stops OpenRouter using providers outside `order` |
+| `requireParameters` | Only providers that support every parameter you sent |
+| `dataCollection` | `.deny` excludes providers that may store or train on your data |
+| `zdr` | Only Zero Data Retention endpoints |
+| `only` / `ignore` | Allow or skip specific providers |
+| `quantizations` | Allowed quantization levels |
+| `sort` | `.price`, `.throughput` or `.latency`; bypasses default routing |
+| `maxPrice` | A hard ceiling. The request fails if no provider meets it |
+| `preferredMinThroughput` / `preferredMaxLatency` | Preferences that reorder providers but never block a request |
+
+Provider slugs and option details are in OpenRouter's [provider selection docs](https://openrouter.ai/docs/guides/routing/provider-selection). Options the SDK does not model yet go in `additionalOptions`.
 
 **Sticky routing** keeps a conversation on one provider:
 
@@ -336,7 +389,11 @@ request.extraBody = [
 request.sessionID = "conversation-42"
 ```
 
-`extraBody` works for any other top-level parameter too, such as `reasoning` or `plugins`. If a typed property and `extraBody` set the same key, the typed property wins.
+**Anything else.** `extraBody` sends top-level parameters the SDK does not model yet, such as `reasoning` or `plugins`. If a typed property and `extraBody` set the same key, the typed property wins.
+
+```swift
+request.extraBody = ["reasoning": ["effort": "high"]]
+```
 
 ## Error handling
 

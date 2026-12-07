@@ -41,16 +41,18 @@ public struct ChatCompletionRequest: Encodable, Sendable {
     public var toolChoice: ToolChoice?
     public var parallelToolCalls: Bool?
 
+    /// Which providers may serve the request, and in what order.
+    public var provider: ProviderPreferences?
     /// Keeps follow-up requests on the same provider (sticky routing).
     public var sessionID: String?
     /// A stable identifier for your end user.
     public var user: String?
 
     /// Extra top-level body fields, for parameters the SDK does not model yet, such as
-    /// `provider`, `reasoning` or `plugins`. A typed property wins if both set the same key.
+    /// `reasoning` or `plugins`. A typed property wins if both set the same key.
     ///
     /// ```swift
-    /// request.extraBody = ["provider": ["sort": "price", "allow_fallbacks": false]]
+    /// request.extraBody = ["reasoning": ["effort": "high"]]
     /// ```
     public var extraBody: [String: JSONValue]
 
@@ -94,6 +96,7 @@ public struct ChatCompletionRequest: Encodable, Sendable {
         try put("tools", tools)
         try put("tool_choice", toolChoice)
         try put("parallel_tool_calls", parallelToolCalls)
+        try put("provider", provider)
         try put("session_id", sessionID)
         try put("user", user)
         try put("stream", stream)
