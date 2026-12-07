@@ -15,11 +15,11 @@ public protocol AIProvider {
 
 // Default implementation
 public extension AIProvider {
-   public func validateRequest(_ prompt: String) throws {  // Make method public
+   func validateRequest(_ prompt: String) throws {
        guard !prompt.isEmpty else {
            throw AIError.invalidResponse
        }
    }
    
-   public var modelSpecificHeaders: [String: String] { [:] }  // Make property public
+   var modelSpecificHeaders: [String: String] { [:] }
 }

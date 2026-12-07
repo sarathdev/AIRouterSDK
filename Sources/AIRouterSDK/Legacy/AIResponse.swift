@@ -7,12 +7,12 @@
 
 import Foundation
 
-public struct AIResponse: Codable {
+public struct AIResponse: Codable, Sendable {
     public let content: String
     public let model: String
     public let usage: TokenUsage
     
-    public struct TokenUsage: Codable {
+    public struct TokenUsage: Codable, Sendable {
         public let promptTokens: Int
         public let completionTokens: Int
         public let totalTokens: Int

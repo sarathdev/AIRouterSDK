@@ -7,7 +7,7 @@
 
 import Foundation
 
-public enum AIModel: String {
+public enum AIModel: String, Sendable {
     case deepseek = "deepseek/deepseek-chat"
     case mixtral = "mistralai/mixtral-8x7b-instruct"
     case gpt4 = "openai/gpt-4"
