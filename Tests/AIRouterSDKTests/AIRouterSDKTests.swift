@@ -2,7 +2,9 @@ import Foundation
 import XCTest
 @testable import AIRouterSDK
 
-/// Offline tests. No real API key is used and no request leaves the process.
+/// Offline tests for the deprecated `AIRouterClient` shim. No real API key is used and no
+/// request leaves the process.
+@available(*, deprecated)
 final class AIRouterSDKTests: XCTestCase {
     private static let completionJSON = Data("""
     {
@@ -59,6 +61,7 @@ final class AIRouterSDKTests: XCTestCase {
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            XCTAssertNil(request.value(forHTTPHeaderField: "HTTP-Referer"))
             return (StubURLProtocol.response(for: request, status: 200), body)
         }
 

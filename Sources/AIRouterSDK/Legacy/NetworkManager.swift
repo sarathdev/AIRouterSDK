@@ -7,17 +7,15 @@
 
 import Foundation
 
+/// The networking type used by the legacy ``AIRouterClient``.
+///
+/// New code passes a `URLSession` to ``URLSessionTransport`` instead.
 public final class NetworkManager: Sendable {
     public static let `default` = NetworkManager()
 
-    private let transport: URLSessionTransport
+    let transport: URLSessionTransport
 
     public init(session: URLSession = .shared) {
         self.transport = URLSessionTransport(session: session)
-    }
-
-    func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        let (data, response) = try await transport.data(for: request)
-        return (data, response)
     }
 }
