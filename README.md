@@ -13,8 +13,9 @@ AIRouterSDK is a lightweight and powerful iOS SDK that provides seamless integra
 
 ## Requirements
 - iOS 13.0+
-- Xcode 14.0+
-- Swift 5.5+
+- macOS 10.15+
+- Xcode 16.0+
+- Swift 6.0+
 
 ## Installation
 

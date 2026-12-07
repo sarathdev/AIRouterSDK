@@ -7,7 +7,7 @@
 
 import Foundation
 
-public class AIRouterClient {
+public final class AIRouterClient: Sendable {
     // MARK: - Properties
     private let apiKey: String
     private let networkManager: NetworkManager
@@ -46,7 +46,7 @@ public class AIRouterClient {
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await networkManager.performRequest(request)
         
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AIError.invalidResponse
