@@ -186,6 +186,34 @@ final class ReadmeExamplesTests: XCTestCase {
         XCTAssertEqual(json, "{}")
     }
 
+    func testStreaming() async throws {
+        let events = [
+            #"data: {"id":"gen-1","choices":[{"index":0,"delta":{"content":"Once "}}]}"#,
+            #"data: {"id":"gen-1","choices":[{"index":0,"delta":{"content":"upon a time"},"finish_reason":"stop"}]}"#,
+            #"data: {"id":"gen-1","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}"#,
+            "data: [DONE]"
+        ]
+        let client = makeClient(Data((events.joined(separator: "\n\n") + "\n\n").utf8))
+
+        let request = ChatCompletionRequest(
+            model: "openai/gpt-4o",
+            messages: [.user("Write a short story about a lighthouse.")]
+        )
+        var printed = ""
+        var accumulator = ChatCompletionAccumulator()
+
+        for try await chunk in client.chat.completions.stream(request) {
+            printed += chunk.firstContent ?? ""
+            accumulator.add(chunk)
+        }
+
+        XCTAssertEqual(printed, "Once upon a time")
+        XCTAssertEqual(accumulator.content, "Once upon a time")
+        XCTAssertEqual(accumulator.finishReason?.rawValue ?? "", "stop")
+        XCTAssertEqual(accumulator.usage?.totalTokens ?? 0, 7)
+        XCTAssertTrue(accumulator.toolCalls.isEmpty)
+    }
+
     func testErrorHandling() async {
         struct FailingTransport: Transport {
             func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {

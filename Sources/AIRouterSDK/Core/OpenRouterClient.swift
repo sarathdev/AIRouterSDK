@@ -37,6 +37,12 @@ public struct OpenRouterClient: Sendable {
         return try await transport.data(for: urlRequest)
     }
 
+    /// Builds and sends a request, returning the response head and the body as it arrives.
+    func openStream(_ request: APIRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        let urlRequest = try requestBuilder.makeURLRequest(request)
+        return try await transport.stream(for: urlRequest)
+    }
+
     /// Sends a request, validates the response and decodes its JSON body.
     ///
     /// Every failure is thrown as an ``OpenRouterError``.

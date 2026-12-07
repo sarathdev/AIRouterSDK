@@ -49,6 +49,25 @@ enum ResponseValidator {
         )
     }
 
+    /// Returns the error carried by a streamed event, if the event is an error.
+    ///
+    /// Once a stream has started the HTTP status is already 200, so OpenRouter reports
+    /// failures as an event with a top-level `error` object.
+    static func streamError(in data: Data, response: HTTPURLResponse) -> OpenRouterError? {
+        guard let envelope = try? JSONCoding.makeDecoder().decode(ErrorEnvelope.self, from: data) else {
+            return nil
+        }
+        return OpenRouterError(
+            category: .streaming,
+            message: envelope.error.message ?? "The stream failed.",
+            httpStatus: response.statusCode,
+            code: envelope.error.code?.intValue,
+            errorType: envelope.error.metadata?["error_type"]?.stringValue,
+            metadata: envelope.error.metadata,
+            generationID: response.value(forHTTPHeaderField: "X-Generation-Id")
+        )
+    }
+
     static func category(forStatus status: Int) -> OpenRouterError.Category {
         switch status {
         case 401: return .authentication

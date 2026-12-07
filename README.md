@@ -14,7 +14,8 @@ The SDK is being rebuilt and is not yet tagged. This table lists what you can re
 
 | Capability | Status |
 | --- | --- |
-| Chat Completions (non-streaming) | Available |
+| Chat Completions | Available |
+| Streaming, with usage, tool-call fragments and mid-stream errors | Available |
 | Multi-turn conversations, system/user/assistant/tool messages | Available |
 | Sampling parameters, token limits, stop sequences, seed | Available |
 | Tool calling and structured outputs | Available |
@@ -22,7 +23,6 @@ The SDK is being rebuilt and is not yet tagged. This table lists what you can re
 | Model fallbacks (`models`) and sticky routing (`sessionID`) | Available |
 | Provider routing, reasoning, plugins | Through `extraBody` |
 | Typed errors, including errors returned inside HTTP 200 | Available |
-| Streaming | Planned |
 | Model discovery (`GET /models`) | Planned |
 | Responses API, embeddings, account endpoints | Planned |
 | Image generation, audio, video | Planned |
@@ -190,6 +190,59 @@ let response = try await client.chat.completions.create(model: "openai/gpt-4o", 
 
 For part types the SDK does not model yet, use `.raw(...)` with the JSON the API expects.
 
+## Streaming
+
+`stream` returns an `AsyncThrowingStream` of chunks. Each chunk carries the new text since the previous one.
+
+```swift
+let request = ChatCompletionRequest(
+    model: "openai/gpt-4o",
+    messages: [.user("Write a short story about a lighthouse.")]
+)
+
+for try await chunk in client.chat.completions.stream(request) {
+    print(chunk.firstContent ?? "", terminator: "")
+}
+```
+
+Use `ChatCompletionAccumulator` when you also want the finished message, token usage or tool calls:
+
+```swift
+var accumulator = ChatCompletionAccumulator()
+
+for try await chunk in client.chat.completions.stream(request) {
+    print(chunk.firstContent ?? "", terminator: "")
+    accumulator.add(chunk)
+}
+
+print(accumulator.content)                           // the full text
+print(accumulator.finishReason?.rawValue ?? "")
+print(accumulator.usage?.totalTokens ?? 0)           // arrives in the last chunk
+print(accumulator.toolCalls)                         // assembled from fragments, never executed
+```
+
+Things worth knowing:
+
+- **Usage** arrives in the final chunk. That chunk repeats the finish reason with an empty delta, so treat it as accounting, not as a second end of the response.
+- **Tool calls** are streamed as fragments of a JSON string. The accumulator joins them; with tools in play, wait for the stream to end before reading `toolCalls`.
+- **Errors before streaming starts** (bad key, no credits, invalid request) are thrown before any chunk, with the usual categories.
+- **Errors after streaming starts** are thrown part-way through with category `.streaming`. Chunks you already received are still valid, so decide whether to keep or discard the partial text.
+- **Reasoning text**, where a model and provider stream it, is in `chunk.choices.first?.delta.reasoning` and `accumulator.reasoning`.
+
+To stop a stream early, cancel the task that is reading it:
+
+```swift
+let task = Task {
+    for try await chunk in client.chat.completions.stream(request) {
+        print(chunk.firstContent ?? "", terminator: "")
+    }
+}
+
+task.cancel()
+```
+
+Cancelling closes the connection. Some providers stop generating and billing at that point and some carry on; OpenRouter's [streaming docs](https://openrouter.ai/docs/api/reference/streaming) list which.
+
 ## Tool calling
 
 The SDK reports the tool calls a model asks for. It never runs them; your code decides what to execute.
@@ -343,7 +396,7 @@ let task = Task {
 task.cancel()
 ```
 
-Cancelling a non-streaming request stops your app waiting, but the model may finish the generation on OpenRouter's side and you can still be billed for it.
+Cancelling a non-streaming request stops your app waiting, but the model may finish the generation on OpenRouter's side and you can still be billed for it. See [Streaming](#streaming) for cancelling a stream.
 
 ## Custom transport and testing
 
@@ -368,6 +421,8 @@ struct CannedTransport: Transport {
 
 let client = OpenRouterClient(apiKey: "test", transport: CannedTransport(body: fixture))
 ```
+
+A transport that only implements `data(for:)` also works with `stream`: the whole body is delivered as one chunk. Implement `stream(for:)` as well if your transport should deliver data incrementally.
 
 The SDK's own tests run entirely offline this way. Run them with `swift test`.
 

@@ -54,6 +54,9 @@ public struct ChatCompletionRequest: Encodable, Sendable {
     /// ```
     public var extraBody: [String: JSONValue]
 
+    /// Set by ``ChatCompletionsAPI/stream(_:)``; not part of the public surface.
+    var stream: Bool?
+
     public init(model: String, messages: [ChatMessage], extraBody: [String: JSONValue] = [:]) {
         self.model = model
         self.messages = messages
@@ -93,6 +96,7 @@ public struct ChatCompletionRequest: Encodable, Sendable {
         try put("parallel_tool_calls", parallelToolCalls)
         try put("session_id", sessionID)
         try put("user", user)
+        try put("stream", stream)
 
         for (key, value) in extraBody where !written.contains(key) {
             try container.encode(value, forKey: DynamicCodingKey(key))
