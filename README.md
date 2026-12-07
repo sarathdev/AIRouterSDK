@@ -1,152 +1,439 @@
 # AIRouterSDK
 
-AIRouterSDK is a lightweight and powerful iOS SDK that provides seamless integration with AI models through OpenRouter's API. Currently supporting DeepSeek chat model, with architecture in place for future model expansions.
+A lightweight Swift client for the [OpenRouter](https://openrouter.ai/) API. One API key gives your app access to models from many providers through a single, strongly typed, async/await interface.
 
-## Features
-- **Simple Integration**: Easy-to-use interface for AI model interactions
-- **Modern Swift Support**: Built with async/await for better performance
-- **Robust Error Handling**: Comprehensive error handling and type-safe responses
-- **Configurable**: Supports customizable parameters (temperature, max tokens)
-- **Expandable**: Architecture ready for multiple AI model integrations
-- **Swift Package Manager Support**: Easy integration with SPM
-- **Unit Tests**: Includes tests for reliability and maintainable code
+- No third-party dependencies
+- Swift 6 language mode, `Sendable` throughout
+- Typed requests and responses, with an escape hatch for parameters added to the API later
+- Errors that keep OpenRouter's original message, code and metadata
+- Injectable transport, so your own tests never touch the network
+
+## Status
+
+The SDK is being rebuilt and is not yet tagged. This table lists what you can rely on today.
+
+| Capability | Status |
+| --- | --- |
+| Chat Completions (non-streaming) | Available |
+| Multi-turn conversations, system/user/assistant/tool messages | Available |
+| Sampling parameters, token limits, stop sequences, seed | Available |
+| Tool calling and structured outputs | Available |
+| Image input (URL or base64) | Available; model dependent |
+| Model fallbacks (`models`) and sticky routing (`sessionID`) | Available |
+| Provider routing, reasoning, plugins | Through `extraBody` |
+| Typed errors, including errors returned inside HTTP 200 | Available |
+| Streaming | Planned |
+| Model discovery (`GET /models`) | Planned |
+| Responses API, embeddings, account endpoints | Planned |
+| Image generation, audio, video | Planned |
 
 ## Requirements
-- iOS 13.0+
-- macOS 10.15+
+
+- iOS 13.0+ / macOS 10.15+
 - Xcode 16.0+
 - Swift 6.0+
 
 ## Installation
 
-### Swift Package Manager (SPM)
-1. In Xcode, go to **File** > **Add Packages**
-2. Enter package URL: `https://github.com/sarathdev/AIRouterSDK`
-3. Choose the version you want to use
-4. Click **Add Package**
+In Xcode, choose **File > Add Package Dependencies**, enter the repository URL and select the `main` branch:
 
-## Getting Started
+```
+https://github.com/sarathdev/AIRouterSDK
+```
 
-### 1. Get Your API Key
-1. Visit [OpenRouter](https://openrouter.ai/)
-2. Sign up for an account
-3. Navigate to API Keys section
-4. Create a new API key
-5. Copy your API key (starts with "sk-or-v1-...")
+Or add it to `Package.swift`:
 
-### 2. Import the SDK
+```swift
+dependencies: [
+    .package(url: "https://github.com/sarathdev/AIRouterSDK", branch: "main")
+],
+targets: [
+    .target(name: "MyApp", dependencies: ["AIRouterSDK"])
+]
+```
+
+There are no version tags yet, so depend on a branch for now.
+
+## Getting started
+
+### 1. Get an API key
+
+Create a key at [openrouter.ai](https://openrouter.ai/) under **Keys**.
+
+### 2. Create a client
+
 ```swift
 import AIRouterSDK
+
+let client = OpenRouterClient(apiKey: apiKey)
 ```
 
-### 3. Initialize the Client
-```swift
-let client = AIRouterClient(apiKey: "your-api-key")
-```
+Load `apiKey` from the Keychain, from your own backend, or from an environment variable. See [Security](#security).
 
-### 4. Send Prompts
-```swift
-// Using async/await
-do {
-    let response = try await client.sendPrompt(
-        "Tell me a joke",
-        model: .deepseek,
-        temperature: 0.7,
-        maxTokens: 1000
-    )
-    print(response.content)
-} catch {
-    print("Error:", error.localizedDescription)
-}
-```
+### 3. Send a chat completion
 
-## Advanced Usage
-
-### Customizing Parameters
 ```swift
-let response = try await client.sendPrompt(
-    "Write a story",
-    model: .deepseek,
-    temperature: 0.9,  // Higher creativity
-    maxTokens: 2000    // Longer response
+let response = try await client.chat.completions.create(
+    model: "openai/gpt-4o",
+    messages: [
+        .system("You are a helpful assistant."),
+        .user("Explain Swift concurrency in two sentences.")
+    ]
 )
+
+print(response.firstContent ?? "")
 ```
 
-### Error Handling
+Model names are plain strings in `author/model` form. Browse them at [openrouter.ai/models](https://openrouter.ai/models). The SDK does not ship a model list, because the catalogue changes constantly.
+
+## Configuration
+
 ```swift
-do {
-    let response = try await client.sendPrompt("Your prompt")
-    // Handle success
-} catch AIError.invalidAPIKey {
-    // Handle invalid API key
-} catch AIError.rateLimitExceeded {
-    // Handle rate limit
-} catch {
-    // Handle other errors
+let configuration = OpenRouterConfiguration(
+    apiKey: apiKey,
+    attribution: AppAttribution(
+        siteURL: URL(string: "https://example.com"),
+        title: "My App"
+    ),
+    additionalHeaders: ["X-Request-Source": "ios"],
+    requestTimeout: 120
+)
+
+let client = OpenRouterClient(configuration: configuration)
+```
+
+| Option | Purpose |
+| --- | --- |
+| `apiKey` | Your OpenRouter key |
+| `baseURL` | Defaults to `https://openrouter.ai/api/v1`; change it to route through your own proxy |
+| `attribution` | Optional. Sent as `HTTP-Referer`, `X-OpenRouter-Title` and `X-OpenRouter-Categories` so your app is identified on openrouter.ai. Nothing is sent unless you set it |
+| `additionalHeaders` | Extra headers on every request. They cannot override `Authorization` |
+| `requestTimeout` | Seconds. `nil` uses the `URLSession` default. Long generations can need more than the default |
+
+## Chat completions
+
+### Request parameters
+
+Build a `ChatCompletionRequest` when you need more than a model and messages. Only the properties you set are sent.
+
+```swift
+var request = ChatCompletionRequest(
+    model: "openai/gpt-4o",
+    messages: [.user("Write a haiku about the sea.")]
+)
+request.temperature = 0.7
+request.maxCompletionTokens = 200
+request.stop = ["\n\n"]
+request.seed = 42
+
+let response = try await client.chat.completions.create(request)
+```
+
+Available properties: `temperature`, `topP`, `topK`, `topA`, `minP`, `maxCompletionTokens`, `maxTokens`, `stop`, `frequencyPenalty`, `presencePenalty`, `repetitionPenalty`, `seed`, `logprobs`, `topLogprobs`, `responseFormat`, `tools`, `toolChoice`, `parallelToolCalls`, `models`, `sessionID`, `user`.
+
+Not every model supports every parameter. OpenRouter ignores the ones a model does not support.
+
+### Reading the response
+
+```swift
+let response = try await client.chat.completions.create(request)
+
+for choice in response.choices {
+    print(choice.message.content ?? "")
+    print(choice.finishReason?.rawValue ?? "")        // "stop", "length", "tool_calls", ...
+    print(choice.nativeFinishReason ?? "")            // the provider's own value
+}
+
+if let usage = response.usage {
+    print(usage.promptTokens ?? 0, usage.completionTokens ?? 0, usage.totalTokens ?? 0)
+    print(usage.cost ?? 0)                            // credits
+}
+
+print(response.model)                                 // the model that actually answered
+```
+
+`content` is `nil` when the model replies with tool calls only. A reasoning model that uses its whole token budget on reasoning returns `finishReason == .length` with empty content; raise `maxCompletionTokens` in that case.
+
+### Multi-turn conversations
+
+The API is stateless. Keep the history yourself and send it each time.
+
+```swift
+var messages: [ChatMessage] = [
+    .system("You are a concise travel guide."),
+    .user("Suggest one thing to do in Doha.")
+]
+
+let first = try await client.chat.completions.create(model: "openai/gpt-4o", messages: messages)
+
+if let reply = first.choices.first?.message {
+    messages.append(ChatMessage(reply))
+}
+messages.append(.user("And somewhere to eat nearby?"))
+
+let second = try await client.chat.completions.create(model: "openai/gpt-4o", messages: messages)
+```
+
+### Image input
+
+Send text and images together as content parts. The model must accept image input.
+
+```swift
+let message = ChatMessage.user([
+    .text("What is in this picture?"),
+    .imageURL("https://example.com/photo.jpg"),
+    .imageData(pngData, mimeType: "image/png")
+])
+
+let response = try await client.chat.completions.create(model: "openai/gpt-4o", messages: [message])
+```
+
+For part types the SDK does not model yet, use `.raw(...)` with the JSON the API expects.
+
+## Tool calling
+
+The SDK reports the tool calls a model asks for. It never runs them; your code decides what to execute.
+
+```swift
+let weatherTool = ToolDefinition.function(
+    name: "get_weather",
+    description: "Returns the current weather for a city.",
+    parameters: [
+        "type": "object",
+        "properties": ["city": ["type": "string"]],
+        "required": ["city"]
+    ]
+)
+
+var messages: [ChatMessage] = [.user("What's the weather in Doha?")]
+var request = ChatCompletionRequest(model: "openai/gpt-4o", messages: messages)
+request.tools = [weatherTool]
+request.toolChoice = .auto
+
+let response = try await client.chat.completions.create(request)
+
+if let reply = response.choices.first?.message, let calls = reply.toolCalls {
+    messages.append(ChatMessage(reply))
+
+    for call in calls {
+        let arguments = try call.decodedArguments()          // JSONValue
+        let city = arguments["city"]?.stringValue ?? ""
+        let result = lookUpWeather(city)                     // your code
+        messages.append(.tool(result, toolCallID: call.id))
+    }
+
+    request.messages = messages                              // keep `tools` on the follow-up
+    let final = try await client.chat.completions.create(request)
+    print(final.firstContent ?? "")
 }
 ```
 
-## Models
-Currently supported models:
-- DeepSeek Chat (`AIModel.deepseek`)
+`toolChoice` accepts `.auto`, `.required`, `.disabled` (sent as `"none"`) and `.function("name")`. Models can produce arguments that are not valid JSON, so `decodedArguments()` throws; validate before acting on them.
 
-Coming soon:
-- Mixtral
-- GPT-4
-- Additional models based on OpenRouter's offerings
+## Structured outputs
 
-## Error Types
-- `invalidAPIKey`: Invalid or expired API key
-- `networkError`: Network-related issues
-- `invalidResponse`: Malformed response from the server
-- `rateLimitExceeded`: API rate limit reached
-- `modelNotAvailable`: Requested model is unavailable
+```swift
+var request = ChatCompletionRequest(
+    model: "openai/gpt-4o",
+    messages: [.user("Give me the capital of Qatar.")]
+)
+request.responseFormat = .jsonSchema(
+    name: "capital",
+    schema: [
+        "type": "object",
+        "properties": ["city": ["type": "string"]],
+        "required": ["city"],
+        "additionalProperties": false
+    ],
+    strict: true
+)
 
-## OpenRouter API Pricing
-- Visit [OpenRouter Pricing](https://openrouter.ai/pricing) for current rates
-- Different models have different pricing tiers
-- Free tier available for testing
+let response = try await client.chat.completions.create(request)
+let json = response.firstContent ?? "{}"
+```
 
-## Best Practices
-1. **API Key Security**
-   - Never hardcode API keys in your application
-   - Use secure storage or environment variables
-   - Consider implementing key rotation
+Use `.jsonObject` for any valid JSON without a schema. Support for structured outputs is decided per provider, so the same model can behave differently depending on who serves it. To route only to providers that honour the format, add `request.extraBody = ["provider": ["require_parameters": true]]`.
 
-2. **Error Handling**
-   - Always implement proper error handling
-   - Consider implementing retry logic for transient errors
-   - Monitor rate limits
+## Routing
 
-3. **Response Handling**
-   - Validate responses before using
-   - Implement timeout handling
-   - Consider caching where appropriate
+OpenRouter has two separate fallback layers, and the SDK keeps them separate.
+
+**Model fallbacks** switch to a different model when the first one fails:
+
+```swift
+request.models = ["anthropic/claude-sonnet-4", "google/gemini-2.5-flash"]
+```
+
+**Provider routing** chooses which provider serves a given model. It is not typed yet; pass it through `extraBody` using the keys from the [provider selection docs](https://openrouter.ai/docs/guides/routing/provider-selection):
+
+```swift
+request.extraBody = [
+    "provider": [
+        "order": ["openai", "azure"],
+        "allow_fallbacks": false,
+        "data_collection": "deny",
+        "sort": "price"
+    ]
+]
+```
+
+**Sticky routing** keeps a conversation on one provider:
+
+```swift
+request.sessionID = "conversation-42"
+```
+
+`extraBody` works for any other top-level parameter too, such as `reasoning` or `plugins`. If a typed property and `extraBody` set the same key, the typed property wins.
+
+## Error handling
+
+Every failure is thrown as an `OpenRouterError`.
+
+```swift
+do {
+    let response = try await client.chat.completions.create(request)
+    print(response.firstContent ?? "")
+} catch let error as OpenRouterError {
+    switch error.category {
+    case .authentication:
+        print("Check the API key.")
+    case .insufficientCredits:
+        print("Add credits to the OpenRouter account.")
+    case .rateLimited, .noAvailableProvider:
+        print("Retry after \(error.retryAfter ?? 1) seconds.")
+    case .network, .timeout:
+        print("Connection problem: \(error.message)")
+    default:
+        print(error.message)
+    }
+}
+```
+
+| Category | When |
+| --- | --- |
+| `invalidConfiguration` | Empty API key or unusable base URL |
+| `invalidRequest` | HTTP 400 and other 4xx |
+| `authentication` | HTTP 401 |
+| `insufficientCredits` | HTTP 402 |
+| `forbidden` | HTTP 403: permissions, guardrail or moderation |
+| `timeout` | HTTP 408 or a local timeout |
+| `rateLimited` | HTTP 429 |
+| `providerFailure` | HTTP 502, or an error returned inside an HTTP 200 |
+| `noAvailableProvider` | HTTP 503 |
+| `server` | Other 5xx |
+| `network` | The request did not reach OpenRouter |
+| `decoding` | The response body was not what the SDK expected |
+| `cancelled` | The task was cancelled |
+
+Each error also carries `httpStatus`, `code`, `message`, `errorType` and `metadata` from OpenRouter's error body, plus `retryAfter` (the `Retry-After` header), `generationID` (the `X-Generation-Id` header) and the `underlying` error.
+
+OpenRouter can report a failure inside an HTTP 200 once generation has started. The SDK checks for that and throws, so a successful return always means a real completion.
+
+The SDK does not retry automatically. Chat requests cost credits and are not idempotent, so retry decisions are left to your app.
+
+## Cancellation
+
+Requests follow Swift task cancellation. Cancelling the task cancels the network request and throws an `OpenRouterError` with category `.cancelled`.
+
+```swift
+let task = Task {
+    try await client.chat.completions.create(model: "openai/gpt-4o", messages: [.user("Hi")])
+}
+
+task.cancel()
+```
+
+Cancelling a non-streaming request stops your app waiting, but the model may finish the generation on OpenRouter's side and you can still be billed for it.
+
+## Custom transport and testing
+
+`OpenRouterClient` sends requests through a `Transport`. The default wraps `URLSession`:
+
+```swift
+let session = URLSession(configuration: .ephemeral)
+let client = OpenRouterClient(apiKey: apiKey, transport: URLSessionTransport(session: session))
+```
+
+Provide your own to add logging, use another networking stack, or return canned responses in tests:
+
+```swift
+struct CannedTransport: Transport {
+    let body: Data
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (body, response)
+    }
+}
+
+let client = OpenRouterClient(apiKey: "test", transport: CannedTransport(body: fixture))
+```
+
+The SDK's own tests run entirely offline this way. Run them with `swift test`.
+
+## Security
+
+- Never hardcode an API key or commit one to source control. A key shipped inside an app binary can be extracted.
+- For production apps, keep the key on your own server and proxy requests to OpenRouter. Point the SDK at the proxy with `baseURL`.
+- If the key must live on the device, store it in the Keychain and give it a credit limit in the OpenRouter dashboard.
+- `OpenRouterConfiguration` redacts the key from `print`, string interpolation and `dump`, and `OpenRouterError` never contains request headers.
+- If a key leaks, revoke it in the OpenRouter dashboard immediately.
+
+## Migrating from `AIRouterClient`
+
+`AIRouterClient` still compiles but is deprecated and will be removed in 1.0.
+
+Before:
+
+```swift
+let client = AIRouterClient(apiKey: apiKey)
+let response = try await client.sendPrompt("Tell me a joke", model: .deepseek, temperature: 0.7, maxTokens: 1000)
+print(response.content)
+```
+
+After:
+
+```swift
+let client = OpenRouterClient(apiKey: apiKey)
+
+var request = ChatCompletionRequest(model: "deepseek/deepseek-chat", messages: [.user("Tell me a joke")])
+request.temperature = 0.7
+request.maxCompletionTokens = 1000
+
+let response = try await client.chat.completions.create(request)
+print(response.firstContent ?? "")
+```
+
+| Old | New |
+| --- | --- |
+| `AIRouterClient` | `OpenRouterClient` |
+| `sendPrompt(_:model:temperature:maxTokens:)` | `chat.completions.create(_:)` |
+| `AIModel` enum | Any model string |
+| `AIResponse.content` | `response.firstContent` or `response.choices` |
+| `AIResponse.usage` | `response.usage` (optional, with more detail) |
+| `AIError` | `OpenRouterError` and its `category` |
+| `NetworkManager(session:)` | `URLSessionTransport(session:)` |
+
+Behaviour changes to be aware of:
+
+- `temperature` and the token limit are no longer sent unless you set them. The old client always sent `0.7` and `1000`.
+- The SDK no longer sends `HTTP-Referer: AIRouterSDK/1.0.0`. Set `attribution` if you want your app identified.
 
 ## Contributing
-We welcome contributions to AIRouterSDK! Please follow these steps:
 
 1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+2. Create a branch (`git checkout -b feature/my-change`)
+3. Make sure `swift build` and `swift test` pass
+4. Open a pull request
+
+Please report bugs and requests on [GitHub Issues](https://github.com/sarathdev/AIRouterSDK/issues).
 
 ## License
-AIRouterSDK is available under the MIT license. See the [LICENSE](LICENSE) file for more info.
 
-## Support
-- Report issues on [GitHub Issues](https://github.com/yourusername/AIRouterSDK/issues)
-- For detailed API documentation, visit [OpenRouter Documentation](https://openrouter.ai/docs)
-
-## Acknowledgments
-- [OpenRouter](https://openrouter.ai/) for providing the API infrastructure
-- All contributors to this project
+AIRouterSDK is available under the MIT license. See [LICENSE](LICENSE).
 
 ## Contact
-- Sarath Sasi sskumbalath@gmail.com
-- Project Link: https://github.com/sarathdev/AIRouterSDK
 
----
-
-Made with ❤️ by Sarath Sasi (https://www.linkedin.com/in/sarath-sasi-ios/)
+- Sarath Sasi, sskumbalath@gmail.com
+- Project: https://github.com/sarathdev/AIRouterSDK
+- OpenRouter API documentation: https://openrouter.ai/docs
